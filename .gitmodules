@@ -1,0 +1,3 @@
+[submodule "third-party/ebpf-toolset"]
+	path = third-party/ebpf-toolset
+	url = git@github.com:hanyu-dev/ebpf-toolset.git
