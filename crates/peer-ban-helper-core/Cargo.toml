@@ -1,0 +1,14 @@
+[package]
+name = "peer-ban-helper-core"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.93.0"
+authors = ["Hantong Chen <cxwdyx620@gmail.com>"]
+categories = ["web-programming"]
+description = "Core library for peer-ban-helper."
+keywords = ["BitTorrent"]
+license = "Apache-2.0"
+# readme = "README.md"
+repository = "https://github.com/hanyu-dev/peer-ban-helper"
+
+[dependencies]

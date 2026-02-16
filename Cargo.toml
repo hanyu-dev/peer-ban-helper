@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = []
+members = ["crates/peer-ban-helper-core", "crates/peer-ban-helper-ebpf"]
 
 [profile.dev]
 debug = "line-tables-only"

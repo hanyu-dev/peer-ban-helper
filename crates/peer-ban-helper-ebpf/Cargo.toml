@@ -1,0 +1,48 @@
+[package]
+name = "peer-ban-helper-ebpf"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.93.0"
+authors = ["Hantong Chen <cxwdyx620@gmail.com>"]
+categories = ["command-line-utilities"]
+description = "Useful command-line utility for banning malicious / unfriendly peers in BitTorrent networks."
+keywords = ["eBPF", "BitTorrent"]
+license = "Apache-2.0 OR LGPL-2.1-or-later"
+# readme = "README.md"
+repository = "https://github.com/hanyu-dev/peer-ban-helper"
+
+[dependencies]
+anyhow = "1.0"
+bitflags = "2.11"
+clap = { version = "4.5", default-features = false, features = ["color", "derive", "help", "std"], optional = true }
+constcat = "0.6.1"
+ebpf-logger = { version = "0.0.0", path = "../../third-party/ebpf-toolset/crates/ebpf-logger" }
+fastrace = "0.7.16"
+libbpf-rs = "0.26.0"
+libbpf-sys = "1.6"
+log = "0.4.29"
+logforth = { version = "0.29.1", features = ["append-fastrace", "layout-text", "bridge-log"], optional = true }
+nix = { version = "0.31.1", features = ["net"] }
+peer-ban-helper-core = { version = "0.0.0", path = "../peer-ban-helper-core" }
+signal-hook = { version = "0.4.3", optional = true }
+
+[dev-dependencies]
+peer-ban-helper-ebpf = { path = ".", features = ["bin"] }
+
+[build-dependencies]
+libbpf-cargo = "0.26.0"
+vmlinux = { git = "https://github.com/libbpf/vmlinux.h.git", rev = "991dd4b" }
+
+[features]
+default = []
+
+# For binary build
+bin = ["dep:clap", "dep:logforth", "dep:signal-hook", "fastrace/enable"]
+
+# For MUSL build (untested)
+static = ["libbpf-sys/static", "libbpf-sys/vendored"]
+
+[[bin]]
+name = "peer-ban-helper-ebpf"
+path = "src/main.rs"
+required-features = ["bin"]
