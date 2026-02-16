@@ -61,11 +61,12 @@ int xdp_func_main(struct xdp_md *ctx)
 
         proto_l4 = ipv6hdr->nexthdr;
     } else {
+#ifdef CONFIG_DEBUG_PRINT_UNSUPPRTED_ETHERNET_TYPE
         bpf_log_trace(
             "SMAC %s DMAC %s => unsupported ethernet header type: 0x%04x",
             bpf_log_format_mac(ethhdr->h_source),
             bpf_log_format_mac(ethhdr->h_dest), proto_l3);
-
+#endif
         return XDP_PASS;
     }
 
@@ -189,6 +190,7 @@ int xdp_func_main(struct xdp_md *ctx)
             return XDP_PASS;
         }
     } else {
+#ifdef CONFIG_DEBUG_PRINT_UNSUPPRTED_PROTOCOL
         if (proto_l3 == ETH_P_IP && iphdr != NULL) {
             bpf_log_trace("SRC %pI4 DST %pI4 => Unsupported protocol: %d",
                           &iphdr->saddr, &iphdr->daddr, proto_l4);
@@ -198,6 +200,7 @@ int xdp_func_main(struct xdp_md *ctx)
         } else {
             // unreachable?
         }
+#endif
 
         return XDP_PASS;
     }
@@ -235,7 +238,7 @@ int xdp_func_main(struct xdp_md *ctx)
             int ret = parse_bittorrent_handshake_msg(&r, &msg);
 
             if (ret < 0) {
-                return XDP_PASS;
+                goto verdict;
             }
         }
 

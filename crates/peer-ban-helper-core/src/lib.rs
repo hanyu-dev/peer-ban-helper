@@ -9,7 +9,7 @@ pub use self::client::{ClientInfo, KNOWN_CLIENTS};
 pub enum Verdict {
     /// The peer which make use of specific client / is from specific IP address
     /// should be allowed.
-    Allowed,
+    Allowed = 1,
 
     /// The peer which make use of specific client / is from specific IP address
     /// should be disallowed.
