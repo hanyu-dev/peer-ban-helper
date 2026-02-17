@@ -275,16 +275,16 @@ verdict:
         bpf_log_debug("SRC %pI4:%u DST %pI4:%u PROTO %u => verdict=%u "
                       "peer_id='%s' ('%s') client='%s'",
                       &iphdr->saddr, s_port, &iphdr->daddr, d_port, proto_l4,
-                      verdict, msg ? peer_id_str : "N/A",
+                      verdict, msg ? (char *)peer_id_str : "N/A",
                       msg ? HEX_ENCODE(msg->peer_id) : "N/A",
-                      msg ? client_name_str : "N/A");
+                      msg ? (char *)client_name_str : "N/A");
     } else if (proto_l3 == ETH_P_IPV6 && ipv6hdr != NULL) {
         bpf_log_debug("SRC [%pI6]:%u DST [%pI6]:%u PROTO %u => verdict=%u "
                       "peer_id='%s' ('%s') client='%s'",
                       &ipv6hdr->saddr, s_port, &ipv6hdr->daddr, d_port,
-                      proto_l4, verdict, msg ? peer_id_str : "N/A",
+                      proto_l4, verdict, msg ? (char *)peer_id_str : "N/A",
                       msg ? HEX_ENCODE(msg->peer_id) : "N/A",
-                      msg ? client_name_str : "N/A");
+                      msg ? (char *)client_name_str : "N/A");
     } else {
         // unreachable?
     }

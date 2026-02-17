@@ -482,7 +482,8 @@ struct {
 /// PEER_VERDICT_ALLOWED. Returns PEER_VERDICT_UNDEFINED if there's no
 /// matching verdict or the input is invalid.
 static __always_inline enum peer_verdict
-get_verdict_by_peer_id(const unsigned char *peer_id_str, char *peer_client_name)
+get_verdict_by_peer_id(const unsigned char *peer_id_str,
+                       unsigned char *peer_client_name)
 {
     if (unlikely(peer_id_str == NULL)) {
         return PEER_VERDICT_UNDEFINED;
