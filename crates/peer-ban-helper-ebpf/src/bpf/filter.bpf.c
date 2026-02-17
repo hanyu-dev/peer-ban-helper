@@ -49,10 +49,26 @@ int xdp_func_main(struct xdp_md *ctx)
             }
         }
 
+        {
+            int ret = skip_ipv4_options(&r, iphdr);
+
+            if (unlikely(ret < 0)) {
+                return XDP_DROP;
+            }
+        }
+
         proto_l4 = iphdr->protocol;
     } else if (proto_l3 == ETH_P_IPV6) {
         {
             int ret = parse_ipv6hdr(&r, &ipv6hdr);
+
+            if (unlikely(ret < 0)) {
+                return XDP_DROP;
+            }
+        }
+
+        {
+            int ret = skip_ipv6_extensions(&r, ipv6hdr);
 
             if (unlikely(ret < 0)) {
                 return XDP_DROP;
