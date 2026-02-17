@@ -105,11 +105,16 @@ int xdp_func_main(struct xdp_md *ctx)
             return XDP_PASS;
         }
 
-        __u8 tcp_flags = ((__u8 *)tcphdr)[13];
+        // Calculate the length of the TCP segment.
+        __u16 tcp_segment_len = bpf_ntohs(iphdr->tot_len) -
+                                BPF_CORE_READ_BITFIELD(iphdr, ihl) * 4 -
+                                BPF_CORE_READ_BITFIELD(tcphdr, doff) * 4;
 
         // For TCP segments that carry BitTorrent handshake messages, the PSH
         // flag will be set.
-        if ((tcp_flags & 0x08) == 0) {
+        if (!BPF_CORE_READ_BITFIELD(tcphdr, psh) || tcp_segment_len == 0) {
+            __u8 tcp_flags = ((__u8 *)tcphdr)[13];
+
             if (proto_l3 == ETH_P_IP && iphdr != NULL) {
                 bpf_log_trace("SRC %pI4:%u DST %pI4:%u => TCP segment ignored: "
                               "flags=0x%02x, seq=%u, ack=%u",
