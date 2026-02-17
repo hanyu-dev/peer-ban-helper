@@ -11,7 +11,7 @@ use std::{fmt, fs, io, ptr};
 use anyhow::{Context, Result, bail};
 use libbpf_rs::skel::{OpenSkel as _, SkelBuilder as _};
 use libbpf_rs::{
-    ErrorKind, MapCore, MapFlags, MapHandle, MapMut, MapType, ProgramMut, Xdp, XdpFlags,
+    ErrorKind, Link, MapCore, MapFlags, MapHandle, MapMut, MapType, ProgramMut, TC_EGRESS, TcHook,
 };
 use peer_ban_helper_core::{ClientInfo, KNOWN_CLIENTS, Verdict};
 
@@ -36,35 +36,6 @@ pub const DEFAULT_PINNED_IPSET_FILTER_MAP_PATH: &str =
 /// The pinned path for "peer_id_filter_map".
 pub const DEFAULT_PINNED_PEER_ID_FILTER_MAP_PATH: &str =
     constcat::concat!(PINNED_MAP_DIR, "peer_id_filter_map");
-
-bitflags::bitflags! {
-    #[derive(Debug, Clone, Copy)]
-    /// Flags to configure the `XDP` operations.
-    pub struct XdpAttachFlags: u32 {
-        /// No flags.
-        const NONE              = 0;
-        /// See [`libbpf_sys::XDP_FLAGS_UPDATE_IF_NOEXIST`].
-        const UPDATE_IF_NOEXIST = libbpf_sys::XDP_FLAGS_UPDATE_IF_NOEXIST;
-        /// See [`libbpf_sys::XDP_FLAGS_SKB_MODE`].
-        const SKB_MODE          = libbpf_sys::XDP_FLAGS_SKB_MODE;
-        /// See [`libbpf_sys::XDP_FLAGS_DRV_MODE`].
-        const DRV_MODE          = libbpf_sys::XDP_FLAGS_DRV_MODE;
-        /// See [`libbpf_sys::XDP_FLAGS_HW_MODE`].
-        const HW_MODE           = libbpf_sys::XDP_FLAGS_HW_MODE;
-        /// See [`libbpf_sys::XDP_FLAGS_REPLACE`].
-        const REPLACE           = libbpf_sys::XDP_FLAGS_REPLACE;
-        /// See [`libbpf_sys::XDP_FLAGS_MODES`].
-        const MODES             = libbpf_sys::XDP_FLAGS_MODES;
-        /// See [`libbpf_sys::XDP_FLAGS_MASK`].
-        const MASK              = libbpf_sys::XDP_FLAGS_MASK;
-    }
-}
-
-impl From<XdpAttachFlags> for XdpFlags {
-    fn from(value: XdpAttachFlags) -> Self {
-        Self::from_bits_truncate(value.bits())
-    }
-}
 
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "bin", derive(clap::Args))]
@@ -181,11 +152,6 @@ pub struct FilterArgs<'a> {
     /// See [`ArgsCache`].
     pub cache: ArgsCache,
 
-    /// Flags when attaching XDP program.
-    ///
-    /// Default: use native XDP (DRV mode), and replace existing XDP program.
-    pub xdp_flags: XdpAttachFlags,
-
     /// The known clients' info to be inserted into "peer_id_filter_map".
     ///
     /// Default: [`KNOWN_CLIENTS`]
@@ -205,7 +171,6 @@ impl Default for FilterArgs<'_> {
             logging: log::Level::Info,
             target: ArgsTarget::default(),
             cache: ArgsCache::default(),
-            xdp_flags: XdpAttachFlags::DRV_MODE | XdpAttachFlags::REPLACE,
             known_clients: KNOWN_CLIENTS,
         }
     }
@@ -220,8 +185,11 @@ pub struct Filter {
     /// The map for managing peer ID filters.
     peer_id_filter_map: PeerIdFilterMap<MapMut<'static>>,
 
-    /// The XDP program for filtering packets.
-    xdp_func_main: ProgramMut<'static>,
+    /// The attached XDP links.
+    xdp_links: Vec<Link>,
+
+    /// The TC egress program for filtering packets.
+    tc_egress_func_main: ProgramMut<'static>,
 
     /// The ifindexes we attached the XDP program to.
     interfaces: Vec<u32>,
@@ -247,6 +215,12 @@ impl Filter {
     {
         args.target.validate()?;
         args.cache.validate()?;
+
+        let interfaces = interfaces
+            .into_iter()
+            .map(|name| nix::net::if_::if_nametoindex(name.as_ref()))
+            .collect::<Result<Vec<_>, _>>()
+            .context("fatal: found invalid interface name")?;
 
         // === Phase 0: prepare ===
 
@@ -339,7 +313,12 @@ impl Filter {
                     peer_id_filter_map,
                     ..
                 },
-            progs: FilterProgs { xdp_func_main, .. },
+            progs:
+                FilterProgs {
+                    xdp_func_main,
+                    tc_egress_func_main,
+                    ..
+                },
             links: _,
             ..
         } = object;
@@ -364,25 +343,27 @@ impl Filter {
 
         // === Phase 3: attach eBPF progs to hook points ===
 
-        let interfaces = interfaces
-            .into_iter()
-            .map(|ifname| {
-                let ifname = ifname.as_ref();
-                nix::net::if_::if_nametoindex(ifname).inspect_err(|e| {
-                    log::error!("ignore invalid interface name: {ifname}: {e}");
+        // Attach XDP program.
+        let xdp_links = interfaces
+            .iter()
+            .map(|ifindex| {
+                xdp_func_main.attach_xdp(*ifindex as i32).with_context(|| {
+                    format!("fatal: failed to attach the XDP programme to ifindex {ifindex}")
                 })
             })
-            .collect::<Result<Vec<_>, _>>()
-            .context("fatal: invalid interface name")?;
+            .collect::<Result<Vec<_>>>()?;
 
-        {
-            let xdp_func_main = Xdp::new(xdp_func_main.as_fd());
-
-            for ifindex in &interfaces {
-                xdp_func_main
-                    .attach(*ifindex as i32, args.xdp_flags.into())
-                    .with_context(|| format!("fatal: attach XDP program to interface {ifindex}"))?;
-            }
+        // Attach TC egress program.
+        //
+        for ifindex in &interfaces {
+            TcHook::new(tc_egress_func_main.as_fd())
+                .ifindex(*ifindex as i32)
+                .attach_point(TC_EGRESS)
+                .create()
+                .with_context(|| format!("fatal: failed to create TC qdiscs for iface {ifindex}"))?
+                .replace(true)
+                .attach()
+                .with_context(|| format!("fatal: failed to attach TC hook to iface {ifindex}"))?;
         }
 
         // Prepare logger.
@@ -392,7 +373,8 @@ impl Filter {
         Ok(Self {
             ipset_filter_map: IpsetFilterMap(ipset_filter_map),
             peer_id_filter_map,
-            xdp_func_main,
+            xdp_links,
+            tc_egress_func_main,
             interfaces,
         })
     }
@@ -400,22 +382,28 @@ impl Filter {
 
 impl Drop for Filter {
     fn drop(&mut self) {
-        log::info!("Detaching XDP programs...");
+        log::info!("Detaching programs from hook points...");
 
-        let prog = Xdp::new(self.xdp_func_main.as_fd());
+        // The attached programs will be automatically detached when the `Link` objects
+        // are dropped.
+        let _ = self.xdp_links;
 
         for ifindex in &self.interfaces {
-            match prog.detach(*ifindex as i32, XdpFlags::empty()) {
+            match TcHook::new(self.tc_egress_func_main.as_fd())
+                .ifindex(*ifindex as i32)
+                .attach_point(TC_EGRESS)
+                .destroy()
+            {
                 Ok(()) => {
-                    log::info!("Detached XDP program from interface {ifindex}");
+                    log::info!("Detached TC egress program from interface {ifindex}");
                 }
                 Err(e) => {
-                    log::error!("Failed to detach XDP program from interface {ifindex}: {e}");
+                    log::error!("Failed to detach TC egress program from interface {ifindex}: {e}");
                 }
             }
         }
 
-        log::info!("All XDP programs were detached.");
+        log::info!("All programs were detached.");
     }
 }
 

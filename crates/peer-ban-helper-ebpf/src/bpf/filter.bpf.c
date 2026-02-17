@@ -4,9 +4,8 @@
 
 #include "filter.h"
 
-#define BPF_LOG_TOPIC "filter::main"
+#define BPF_LOG_TOPIC "filter::xdp_func_main"
 SEC("xdp")
-// XDP program.
 int xdp_func_main(struct xdp_md *ctx)
 {
     struct reader r = {
@@ -314,6 +313,85 @@ verdict:
         return XDP_DROP;
     } else {
         return XDP_PASS;
+    }
+}
+#undef BPF_LOG_TOPIC
+
+#define BPF_LOG_TOPIC "filter::tc_egress_func_main"
+SEC("tc/egress")
+int tc_egress_func_main(struct __sk_buff *skb)
+{
+    // `ingress_ifindex` will be 0 if a process on the host originated the
+    // packet.
+    if (skb->ingress_ifindex == NOWHERE_IFINDEX) {
+        return TC_ACT_OK;
+    }
+
+    struct reader r = {
+        .data = (void *)(long)skb->data,
+        .data_end = (void *)(long)skb->data_end,
+    };
+
+    // Parses Ethernet header
+    struct ethhdr *ethhdr;
+
+    {
+        int ret = parse_ethhdr(&r, &ethhdr);
+
+        if (unlikely(ret < 0)) {
+            return TC_ACT_OK;
+        }
+    }
+
+    __u16 proto_l3 = bpf_ntohs(ethhdr->h_proto);
+    struct iphdr *iphdr;
+    struct ipv6hdr *ipv6hdr;
+
+    enum peer_verdict verdict = PEER_VERDICT_UNDEFINED;
+
+    // Parse IP header.
+    if (proto_l3 == ETH_P_IP) {
+        {
+            int ret = parse_ipv4hdr(&r, &iphdr);
+
+            if (unlikely(ret < 0)) {
+                return TC_ACT_OK;
+            }
+        }
+
+        verdict = get_verdict_by_client_ipv4(iphdr->saddr);
+    } else if (proto_l3 == ETH_P_IPV6) {
+        {
+            int ret = parse_ipv6hdr(&r, &ipv6hdr);
+
+            if (unlikely(ret < 0)) {
+                return TC_ACT_OK;
+            }
+        }
+
+        verdict = get_verdict_by_client_ipv6(&ipv6hdr->saddr);
+    } else {
+#ifdef CONFIG_DEBUG_PRINT_UNSUPPRTED_ETHERNET_TYPE
+        bpf_log_trace(
+            "SMAC %s DMAC %s => unsupported ethernet header type: 0x%04x",
+            bpf_log_format_mac(ethhdr->h_source),
+            bpf_log_format_mac(ethhdr->h_dest), proto_l3);
+#endif
+        return TC_ACT_OK;
+    }
+
+    if (proto_l3 == ETH_P_IP && iphdr != NULL) {
+        bpf_log_debug("DST %pI4 => verdict=%u", &iphdr->daddr, verdict);
+    } else if (proto_l3 == ETH_P_IPV6 && ipv6hdr != NULL) {
+        bpf_log_debug("DST %pI6 => verdict=%u", &ipv6hdr->daddr, verdict);
+    } else {
+        // unreachable?
+    }
+
+    if (verdict == PEER_VERDICT_DISALLOWED) {
+        return TC_ACT_SHOT;
+    } else {
+        return TC_ACT_OK;
     }
 }
 #undef BPF_LOG_TOPIC

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use clap::Parser;
-use peer_ban_helper_ebpf::{ArgsCache, ArgsTarget, Filter, FilterArgs, XdpAttachFlags};
+use peer_ban_helper_ebpf::{ArgsCache, ArgsTarget, Filter, FilterArgs};
 
 #[derive(Debug)]
 #[derive(Parser)]
@@ -32,12 +32,6 @@ struct Args {
 
     #[clap(flatten)]
     cache: ArgsCache,
-
-    #[clap(long, default_value_t = false)]
-    /// By default, we use XDP native mode, which is more performant but less
-    /// compatible. Set this flag to true to use XDP generic mode (or if you
-    /// like, SKB mode), which is more compatible but less performant.
-    use_xdp_generic_mode: bool,
 }
 
 fn main() -> Result<()> {
@@ -76,7 +70,7 @@ fn main() -> Result<()> {
 
         let _guard = root.set_local_parent();
 
-        log::info!("Loading XDP program...");
+        log::info!("Loading eBPF programs...");
 
         let _filter = Filter::attach(
             args.interface,
@@ -85,16 +79,11 @@ fn main() -> Result<()> {
                 logging: args.logging,
                 target: args.target,
                 cache: args.cache,
-                xdp_flags: if args.use_xdp_generic_mode {
-                    XdpAttachFlags::SKB_MODE | XdpAttachFlags::REPLACE
-                } else {
-                    XdpAttachFlags::DRV_MODE | XdpAttachFlags::REPLACE
-                },
                 ..Default::default()
             },
         )?;
 
-        log::info!("XDP program is successfully loaded. Press Ctrl+C to exit...");
+        log::info!("All eBPF programs were successfully loaded. Press Ctrl+C to exit...");
 
         while !termination.load(Ordering::Relaxed) {
             thread::yield_now();
